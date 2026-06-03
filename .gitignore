@@ -1,0 +1,13 @@
+# Build
+build/
+.gradle/
+
+# IntelliJ
+.idea/
+*.iml
+
+# Environment
+.env
+
+# OS
+.DS_Store

@@ -1,0 +1,38 @@
+package com.asteroidalert.asteroidalert.infrastructure.web.dto;
+
+import com.asteroidalert.asteroidalert.domain.model.AlertLevel;
+import com.asteroidalert.asteroidalert.domain.model.Asteroid;
+
+public record AsteroidResponse(
+        String id,
+        String name,
+        double absoluteMagnitude,
+        boolean potentiallyHazardous,
+        double diameterMinKm,
+        double diameterMaxKm,
+        String closeApproachDate,
+        double velocityKmPerHour,
+        double missDistanceKm,
+        double missDistanceLunar,
+        String alertLevel,
+        String alertReason
+) {
+    public static AsteroidResponse from(Asteroid asteroid) {
+        AlertLevel alertLevel = asteroid.getAlertLevel();
+
+        return new AsteroidResponse(
+                asteroid.getId(),
+                asteroid.getName(),
+                asteroid.getAbsoluteMagnitude(),
+                asteroid.isPotentiallyHazardous(),
+                asteroid.getDiameter().minKm(),
+                asteroid.getDiameter().maxKm(),
+                asteroid.getCloseApproach().date().toString(),
+                asteroid.getCloseApproach().velocityKmPerHour(),
+                asteroid.getCloseApproach().missDistanceKm(),
+                asteroid.getCloseApproach().missDistanceLunar(),
+                alertLevel.levelName(),
+                alertLevel.reason()
+        );
+    }
+}

@@ -1,0 +1,111 @@
+package com.asteroidalert.asteroidalert.infrastructure.nasa;
+
+import com.asteroidalert.asteroidalert.domain.model.Asteroid;
+import com.asteroidalert.asteroidalert.domain.model.CloseApproach;
+import com.asteroidalert.asteroidalert.domain.model.DiameterRange;
+import com.asteroidalert.asteroidalert.domain.model.Result;
+import com.asteroidalert.asteroidalert.domain.ports.out.NasaGatewayPort;
+import com.asteroidalert.asteroidalert.infrastructure.nasa.dto.NasaAsteroidDto;
+import com.asteroidalert.asteroidalert.infrastructure.nasa.dto.NasaCloseApproachDto;
+import com.asteroidalert.asteroidalert.infrastructure.nasa.dto.NasaDiameterRangeDto;
+import com.asteroidalert.asteroidalert.infrastructure.nasa.dto.NasaFeedResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.RestClient;
+import java.time.LocalDate;
+import java.util.List;
+
+@Component
+public class NasaGatewayAdapter implements NasaGatewayPort {
+
+    private final RestClient restClient;
+
+    @Value("${nasa.api.key}")
+    private String apiKey;
+
+    public NasaGatewayAdapter(RestClient restClient) {
+        this.restClient = restClient;
+    }
+
+    @Override
+    public Result<List<Asteroid>> fetchByDateRange(LocalDate startDate, LocalDate endDate) {
+        try {
+            NasaFeedResponse response = restClient.get()
+                    .uri("/neo/rest/v1/feed?api_key={apiKey}&start_date={startDate}&end_date={endDate}",
+                            apiKey, startDate, endDate)
+                    .retrieve()
+                    .body(NasaFeedResponse.class);
+
+            if (response == null || response.nearEarthObjects() == null
+                    || response.nearEarthObjects().isEmpty()) {
+                return Result.fail("No asteroids found", "NASA_EMPTY_RESPONSE");
+            }
+
+            List<Asteroid> asteroids = response.nearEarthObjects().values().stream()
+                    .flatMap(List::stream)
+                    .map(this::toDomain)
+                    .toList();
+
+            return Result.ok(asteroids);
+
+        } catch (HttpClientErrorException e) {
+            return Result.fail("NASA API client error: " + e.getMessage(), "NASA_CLIENT_ERROR");
+        } catch (HttpServerErrorException e) {
+            return Result.fail("NASA API server error", "NASA_SERVER_ERROR");
+        } catch (Exception e) {
+            return Result.fail("Unexpected error: " + e.getMessage(), "NASA_UNEXPECTED_ERROR");
+        }
+    }
+
+    @Override
+    public Result<Asteroid> fetchById(String id) {
+
+        try {
+            NasaAsteroidDto response = restClient.get()
+                    .uri("/neo/rest/v1/neo/{idAsteroid}?api_key={apiKey}", id, apiKey)
+                    .retrieve()
+                    .body(NasaAsteroidDto.class);
+
+            if (response == null) {
+                return Result.fail("No asteroids found", "NASA_EMPTY_RESPONSE");
+            }
+
+            Asteroid asteroid = toDomain(response);
+            return Result.ok(asteroid);
+
+        } catch (HttpClientErrorException e) {
+            return Result.fail("NASA API client error: " + e.getMessage(), "NASA_CLIENT_ERROR");
+        } catch (HttpServerErrorException e) {
+            return Result.fail("NASA API server error", "NASA_SERVER_ERROR");
+        } catch (Exception e) {
+            return Result.fail("Unexpected error: " + e.getMessage(), "NASA_UNEXPECTED_ERROR");
+        }
+    }
+
+    private Asteroid toDomain(NasaAsteroidDto dto) {
+
+        CloseApproach closeApproach = toDomain(dto.closeApproachData().getFirst());
+        DiameterRange diameterRange = toDomain(dto.estimatedDiameter().kilometers());
+
+        return new Asteroid(dto.id(),
+                dto.name(),
+                dto.absoluteMagnitudeH(),
+                dto.isPotentiallyHazardousAsteroid(),
+                diameterRange,
+                closeApproach);
+    }
+
+    private DiameterRange toDomain(NasaDiameterRangeDto dto) {
+        return new DiameterRange(dto.estimatedDiameterMin(), dto.estimatedDiameterMax());
+    }
+
+    private CloseApproach toDomain(NasaCloseApproachDto dto) {
+
+        return new CloseApproach(LocalDate.parse(dto.closeApproachDate()),
+                Double.parseDouble(dto.relativeVelocity().kilometersPerHour()),
+                Double.parseDouble(dto.missDistance().kilometers()),
+                Double.parseDouble(dto.missDistance().lunar()));
+    }
+}
