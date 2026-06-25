@@ -1,11 +1,14 @@
 package com.asteroidalert.asteroidalert.infrastructure.config;
 
 import com.asteroidalert.asteroidalert.domain.ports.in.AsteroidUseCase;
+import com.asteroidalert.asteroidalert.domain.ports.in.RefreshTokenUseCase;
 import com.asteroidalert.asteroidalert.domain.ports.in.UserUseCase;
 import com.asteroidalert.asteroidalert.domain.ports.out.NasaGatewayPort;
+import com.asteroidalert.asteroidalert.domain.ports.out.RefreshTokenRepositoryPort;
 import com.asteroidalert.asteroidalert.domain.ports.out.SearchHistoryRepositoryPort;
 import com.asteroidalert.asteroidalert.domain.ports.out.UserRepositoryPort;
 import com.asteroidalert.asteroidalert.domain.service.AsteroidServiceImpl;
+import com.asteroidalert.asteroidalert.domain.service.RefreshTokenServiceImpl;
 import com.asteroidalert.asteroidalert.domain.service.UserServiceImpl;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -34,5 +37,12 @@ public class BeanConfig {
     @Bean
     public UserUseCase userUseCase(UserRepositoryPort userRepository, PasswordEncoder passwordEncoder) {
         return new UserServiceImpl(userRepository, passwordEncoder);
+    }
+
+    @Bean
+    public RefreshTokenUseCase refreshTokenUseCase(
+            RefreshTokenRepositoryPort refreshTokenRepository,
+            @Value("${jwt-properties.refresh-token-expiration}") long refreshTokenExpirationMs) {
+        return new RefreshTokenServiceImpl(refreshTokenRepository, refreshTokenExpirationMs);
     }
 }

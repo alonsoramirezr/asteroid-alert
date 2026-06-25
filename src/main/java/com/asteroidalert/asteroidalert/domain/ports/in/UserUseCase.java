@@ -7,5 +7,6 @@ import java.util.List;
 public interface UserUseCase {
     Result<User> register(String name, String email, String password, String role, String teamId);
     Result<User> findByEmail(String email);
+    Result<User> findById(String id);
     Result<List<User>> findAll();
 }

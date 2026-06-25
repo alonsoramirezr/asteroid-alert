@@ -90,7 +90,6 @@ public class AsteroidServiceImpl implements AsteroidUseCase {
 
     @Override
     public Result<List<Asteroid>> findByAlertLevel(String alertLevel, LocalDate startDate, LocalDate endDate) {
-        // 1. Validar nulls primero
         if (startDate == null || endDate == null) {
             return Result.fail("Dates must not be null", "INVALID_DATE_RANGE");
         }

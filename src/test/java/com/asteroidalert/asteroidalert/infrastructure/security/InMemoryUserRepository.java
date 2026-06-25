@@ -18,6 +18,13 @@ public class InMemoryUserRepository implements UserRepositoryPort {
     }
 
     @Override
+    public Optional<User> findById(String id) {
+        return users.stream()
+                .filter(u -> u.getId().equals(id))
+                .findFirst();
+    }
+
+    @Override
     public User save(User user) {
         users.removeIf(u -> u.getId().equals(user.getId()));
         users.add(user);

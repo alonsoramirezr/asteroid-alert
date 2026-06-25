@@ -2,6 +2,7 @@ package com.asteroidalert.asteroidalert.infrastructure.security.filter;
 
 
 import com.asteroidalert.asteroidalert.infrastructure.security.JwtService;
+import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,22 +40,31 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             return;
         }
 
-        String token    = authHeader.substring(7);
-        String username = jwtService.extractUsername(token);
+        String token = authHeader.substring(7);
 
-        if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+        // Un token expirado/malformado/con firma inválida no debe romper el filtro:
+        // se ignora y la petición continúa como NO autenticada. Spring devolverá 401
+        // en endpoints protegidos; los públicos (como /api/auth/**) pasan sin problema.
+        try {
+            String username = jwtService.extractUsername(token);
 
-            if (jwtService.isTokenValid(token, userDetails)) {
-                UsernamePasswordAuthenticationToken authToken =
-                    new UsernamePasswordAuthenticationToken(
-                        userDetails,
-                        null,
-                        userDetails.getAuthorities()
-                    );
-                authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                SecurityContextHolder.getContext().setAuthentication(authToken);
+            if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+                UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+
+                if (jwtService.isTokenValid(token, userDetails)) {
+                    UsernamePasswordAuthenticationToken authToken =
+                        new UsernamePasswordAuthenticationToken(
+                            userDetails,
+                            null,
+                            userDetails.getAuthorities()
+                        );
+                    authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                    SecurityContextHolder.getContext().setAuthentication(authToken);
+                }
             }
+        } catch (JwtException | IllegalArgumentException e) {
+            // Token inválido → seguimos sin autenticación.
+            SecurityContextHolder.clearContext();
         }
 
         filterChain.doFilter(request, response);

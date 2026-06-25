@@ -121,11 +121,12 @@ POST /api/auth/login  { email, password }
 AuthenticationManager verifies credentials via BCrypt
          │
          ▼
-JwtService generates a signed HS384 token (15 min expiry)
+JwtService generates a signed access token (15 min expiry)
+RefreshTokenService issues an opaque refresh token (7 days, hashed in DB)
          │
          ▼
-Client includes token in every request:
-Authorization: Bearer <token>
+Client includes the access token in every request:
+Authorization: Bearer <accessToken>
          │
          ▼
 RateLimitFilter → 20 requests/min per IP (Bucket4j)
@@ -137,11 +138,31 @@ JwtAuthFilter validates token → loads user → sets SecurityContext
 AuthorizationFilter checks endpoint-level rules
 ```
 
+### Refresh Token Rotation
+
+Access tokens are short-lived (15 min) and stateless — they cannot be revoked.
+A long-lived **refresh token** (7 days) bridges the gap so users don't re-login every 15 minutes.
+
+```
+POST /api/auth/login    → { accessToken, refreshToken }
+POST /api/auth/refresh  { refreshToken } → new { accessToken, refreshToken }   (rotation)
+POST /api/auth/logout   { refreshToken } → 204, token family revoked
+```
+
+Design decisions (see [ADR-009](docs/ADR-009-jwt-refresh-tokens.md)):
+
+- **Opaque, not a JWT** — a 256-bit `SecureRandom` string, so it leaks no claims.
+- **Hashed in the DB** — only the SHA-256 hash is stored (deterministic, so it can be looked up).
+- **Rotated on every refresh** — the old token is revoked and a new one issued.
+- **Reuse detection** — a second use of an already-rotated token revokes the whole user's token family.
+
 ### Security Measures
 
 | Measure | Implementation |
 |---------|---------------|
-| Authentication | Stateless JWT |
+| Authentication | Stateless JWT access token (15 min) |
+| Session continuity | Opaque refresh token (7 days), rotated, hashed in DB |
+| Token theft response | Refresh token reuse detection → family revocation |
 | Password storage | BCrypt hashing |
 | Rate limiting | Bucket4j — 20 req/min per IP |
 | Clickjacking | `X-Frame-Options: DENY` |
@@ -283,7 +304,9 @@ Domain tests run in milliseconds — no Spring context needed.
 
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| `POST` | `/api/auth/login` | No | Authenticate and receive JWT |
+| `POST` | `/api/auth/login` | No | Authenticate and receive an access + refresh token pair |
+| `POST` | `/api/auth/refresh` | No | Exchange a refresh token for a new pair (rotation) |
+| `POST` | `/api/auth/logout` | No | Revoke the refresh token (and its family) |
 | `GET` | `/api/asteroids` | Yes | Asteroids by date range (max 7 days) — saves search history |
 | `GET` | `/api/asteroids/{id}` | Yes | Single asteroid by NASA JPL ID |
 | `GET` | `/api/asteroids/hazardous` | Yes | NASA-flagged hazardous asteroids |
@@ -357,10 +380,11 @@ See [`docs/adr/`](docs/adr/) for full decision records.
 | [ADR-006](docs/adr/ADR-006-jpa-entity-separation.md) | JPA entity separation from domain |
 | [ADR-007](docs/adr/ADR-007-transactional-application-layer.md) | @Transactional in application layer |
 | [ADR-008](docs/adr/ADR-008-rate-limiting-security-headers.md) | Rate limiting and security headers |
+| [ADR-009](docs/ADR-009-jwt-refresh-tokens.md) | JWT refresh tokens with rotation |
 
 ---
 
 ## 🔮 Planned Improvements
 
 - [ ] Redis cache — avoid redundant NASA API calls
-- [ ] JWT refresh tokens — short-lived access tokens with rotation
+- [x] JWT refresh tokens — short-lived access tokens with rotation

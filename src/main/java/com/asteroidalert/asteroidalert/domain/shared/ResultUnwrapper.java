@@ -26,6 +26,14 @@ public final class ResultUnwrapper {
                  "NASA_EMPTY_RESPONSE",
                  "NASA_CLIENT_ERROR",
                  "NASA_SERVER_ERROR"   -> new NasaApiException(failure.errorMessage());
+            case "REFRESH_TOKEN_INVALID",
+                 "REFRESH_TOKEN_EXPIRED",
+                 "REFRESH_TOKEN_REVOKED",
+                 "REFRESH_TOKEN_REUSE",
+                 "USER_NOT_FOUND"      -> new DomainException(
+                    failure.errorMessage(),
+                    failure.errorCode(),
+                    401);
             default                    -> new DomainException(
                     failure.errorMessage(),
                     failure.errorCode(),

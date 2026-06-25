@@ -23,6 +23,11 @@ public class UserRepositoryAdapter implements UserRepositoryPort {
     }
 
     @Override
+    public Optional<User> findById(String id) {
+        return jpaRepository.findById(id).map(this::toDomain);
+    }
+
+    @Override
     public User save(User user) {
         UserEntity entity = toEntity(user);
         return toDomain(jpaRepository.save(entity));

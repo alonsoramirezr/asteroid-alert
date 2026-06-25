@@ -47,6 +47,13 @@ public class UserServiceImpl implements UserUseCase {
     }
 
     @Override
+    public Result<User> findById(String id) {
+        return userRepository.findById(id)
+            .map(Result::ok)
+            .orElse(Result.fail("User not found", "USER_NOT_FOUND"));
+    }
+
+    @Override
     public Result<List<User>> findAll() {
         return Result.ok(userRepository.findAll());
     }
