@@ -27,6 +27,7 @@ JPA with N+1 resolution, transactional boundaries, rate limiting, and security h
 | HTTP Client | Spring `RestClient` |
 | Architecture | Hexagonal (Ports & Adapters) |
 | Concurrency | Virtual Threads (Project Loom) |
+| Messaging | Spring `ApplicationEvents` (in-process pub/sub) |
 | Persistence | Spring Data JPA + PostgreSQL 16 |
 | Migrations | Flyway |
 | Rate Limiting | Bucket4j |
@@ -50,6 +51,8 @@ src/main/java/com/asteroidalert/
 │   │   ├── AlertLevel.java              # Sealed interface — threat classification
 │   │   ├── DiameterRange.java           # Value object (Record)
 │   │   ├── CloseApproach.java           # Value object (Record)
+│   │   ├── OrbitalData.java             # Value object (Record) — NASA orbital params
+│   │   ├── AsteroidFoundEvent.java      # Domain event — carries an idempotency key
 │   │   ├── SearchHistory.java           # Search history entity
 │   │   ├── Result.java                  # Sealed interface — explicit error handling
 │   │   └── exception/                   # Domain exceptions
@@ -60,6 +63,8 @@ src/main/java/com/asteroidalert/
 │   │   └── out/                         # Driven ports (what the domain needs)
 │   │       ├── NasaGatewayPort.java
 │   │       ├── SearchHistoryRepositoryPort.java
+│   │       ├── AsteroidHistoryRepositoryPort.java
+│   │       ├── EventPublisherPort.java  # Publish domain events (framework-agnostic)
 │   │       └── UserRepositoryPort.java
 │   ├── service/                         # Use case implementations (no @Service)
 │   │   ├── AsteroidServiceImpl.java
@@ -73,11 +78,18 @@ src/main/java/com/asteroidalert/
     ├── nasa/                            # Outbound adapter — NASA API
     │   ├── NasaGatewayAdapter.java
     │   └── dto/                         # NASA response DTOs
+    ├── messaging/                       # Pub/sub adapters (Spring ApplicationEvents)
+    │   ├── pub/
+    │   │   └── SpringEventPublisherAdapter.java   # EventPublisherPort → publisher
+    │   └── sub/
+    │       └── AsteroidHistoryEventListener.java  # @Async subscriber — saves history
     ├── persistence/                     # Outbound adapter — PostgreSQL
     │   ├── UserRepositoryAdapter.java
     │   ├── SearchHistoryRepositoryAdapter.java
+    │   ├── AsteroidHistoryRepositoryAdapter.java
     │   ├── UserJpaRepository.java
     │   ├── SearchHistoryJpaRepository.java
+    │   ├── AsteroidHistoryJpaRepository.java
     │   └── entities/                    # JPA entities (separate from domain)
     ├── security/
     │   ├── JwtService.java
@@ -92,6 +104,7 @@ src/main/java/com/asteroidalert/
     │   └── dto/
     └── config/
         ├── BeanConfig.java              # Connects domain to infrastructure
+        ├── AsyncConfig.java             # @EnableAsync + virtual-thread executor
         ├── SecurityConfig.java
         ├── CorsConfig.java
         ├── OpenApiConfig.java
@@ -221,11 +234,41 @@ Virtual Threads are also enabled globally via `spring.threads.virtual.enabled=tr
 
 ---
 
+## 📨 Event-Driven Asteroid History (Pub/Sub)
+
+A single-asteroid lookup (`GET /api/asteroids/{id}`) persists a snapshot into an
+`asteroid_history` table **without coupling the read path to the write**. This is done
+with a publish/subscribe flow over Spring's `ApplicationEventPublisher`, kept
+framework-agnostic through a domain port.
+
+```
+findById (success)
+   └─► EventPublisherPort.publish(AsteroidFoundEvent{eventId, asteroid})
+          └─► SpringEventPublisherAdapter → ApplicationEventPublisher
+                 └─► @Async AsteroidHistoryEventListener   (virtual thread)
+                        └─► AsteroidHistoryRepositoryPort.save(eventId, asteroid)
+                               └─► existsById(eventId) ? skip : insert
+```
+
+Design decisions (see [ADR-010](docs/ADR-010-event-driven-asteroid-history.md)):
+
+- **Domain stays Spring-free** — the service publishes through `EventPublisherPort`;
+  the Spring dependency lives only in `SpringEventPublisherAdapter`.
+- **Published only on success** — a failed lookup or blank id emits nothing.
+- **Asynchronous on virtual threads** — the listener runs off the request thread via
+  `@Async("asteroidEventExecutor")`, an executor defined in `AsyncConfig`.
+- **Idempotent** — `AsteroidFoundEvent` carries an `eventId` (UUID) used as the
+  primary key of `asteroid_history`; a redelivered/retried event is a no-op
+  (`existsById` guard). The real NASA id is stored separately as `id_asteroid`.
+
+---
+
 ## 🗃️ Persistence
 
 ### JPA with Hexagonal Architecture
 
-Domain entities (`User`, `SearchHistory`) are **separate from JPA entities** (`UserEntity`, `SearchHistoryEntity`).
+Domain entities (`User`, `SearchHistory`, `Asteroid`) are **separate from JPA entities**
+(`UserEntity`, `SearchHistoryEntity`, `AsteroidHistoryEntity`).
 Adapters handle the mapping between both worlds.
 
 ```
@@ -259,6 +302,14 @@ Detected via `show-sql: true` logs — visible reduction from N+2 queries to 2.
 Read-only operations use `@Transactional(readOnly = true)` for Hibernate optimization.
 NASA API calls use `@Transactional(propagation = NOT_SUPPORTED)` to avoid holding DB connections during HTTP waits.
 
+### Idempotent history writes
+
+`asteroid_history` uses the event's `eventId` as its primary key, so replaying an
+`AsteroidFoundEvent` cannot create duplicate rows. The adapter guards with
+`existsById` before inserting. Because the `@Async` listener runs outside the request
+transaction, this is an at-least-once-safe write rather than part of the read's
+transactional boundary — see [ADR-010](docs/ADR-010-event-driven-asteroid-history.md).
+
 ---
 
 ## 🧩 Java 21 Features Used
@@ -281,22 +332,34 @@ test/
 │   ├── model/
 │   │   ├── AlertLevelTest.java              # No Spring — pure logic
 │   │   ├── DiameterRangeTest.java
-│   │   └── CloseApproachTest.java
+│   │   ├── CloseApproachTest.java
+│   │   └── AsteroidFoundEventTest.java      # Idempotency-key generation
 │   └── service/
-│       ├── AsteroidServiceImplTest.java     # InMemoryNasaGateway test double
+│       ├── AsteroidServiceImplTest.java     # InMemoryNasaGateway + InMemoryEventPublisher
 │       └── UserServiceImplTest.java         # Mock PasswordEncoder
 ├── infrastructure/
+│   ├── messaging/
+│   │   ├── AsteroidHistoryEventListenerTest.java   # Subscriber → port (Mockito)
+│   │   ├── SpringEventPublisherAdapterTest.java    # Adapter → ApplicationEventPublisher
+│   │   └── InMemoryEventPublisher.java             # Test double for EventPublisherPort
+│   ├── nasa/
+│   │   └── NasaGatewayAdapterTest.java      # MockRestServiceServer — no live API
 │   ├── persistence/
 │   │   ├── UserRepositoryAdapterTest.java   # @DataJpaTest — real PostgreSQL
-│   │   └── SearchHistoryRepositoryAdapterTest.java
+│   │   ├── SearchHistoryRepositoryAdapterTest.java
+│   │   └── AsteroidHistoryRepositoryAdapterTest.java  # Mapping + idempotency
 │   ├── security/
 │   │   └── UserDetailsServiceImplTest.java
 │   └── web/
 │       ├── AsteroidControllerTest.java      # @WebMvcTest — HTTP layer only
-│       └── AuthControllerTest.java
+│       ├── AuthControllerTest.java
+│       └── dto/
+│           └── AsteroidResponseTest.java    # Orbital-field mapping
 ```
 
-Domain tests run in milliseconds — no Spring context needed.
+Domain tests run in milliseconds — no Spring context needed. The NASA gateway test
+stubs HTTP with `MockRestServiceServer`, so the suite is deterministic and offline
+(no `DEMO_KEY` rate limit) — see [ADR-012](docs/ADR-011-deterministic-gateway-tests.md).
 
 ---
 
@@ -308,7 +371,7 @@ Domain tests run in milliseconds — no Spring context needed.
 | `POST` | `/api/auth/refresh` | No | Exchange a refresh token for a new pair (rotation) |
 | `POST` | `/api/auth/logout` | No | Revoke the refresh token (and its family) |
 | `GET` | `/api/asteroids` | Yes | Asteroids by date range (max 7 days) — saves search history |
-| `GET` | `/api/asteroids/{id}` | Yes | Single asteroid by NASA JPL ID |
+| `GET` | `/api/asteroids/{id}` | Yes | Single asteroid by NASA JPL ID (incl. orbital data) — records history via pub/sub |
 | `GET` | `/api/asteroids/hazardous` | Yes | NASA-flagged hazardous asteroids |
 | `GET` | `/api/asteroids/alert-level/{level}` | Yes | Filter by LOW/MEDIUM/HIGH/CRITICAL |
 | `GET` | `/api/asteroids/asteroids-list` | Yes | Multiple IDs — toggle Virtual Threads |
@@ -366,25 +429,40 @@ curl "http://localhost:8080/api/asteroids/asteroids-list?asteroidsId=3152318,333
 
 ---
 
+## 🗂️ Version History
+
+| Version | Date | Highlights |
+|---------|------|-----------|
+| **v0.3.0** | 2026-07-18 | Event-driven asteroid history via pub/sub (`AsteroidFoundEvent`, `EventPublisherPort`, async virtual-thread listener, `eventId` idempotency). NASA **orbital data** added to the model, response, and `asteroid_history` (Flyway `V6`). NASA gateway tests moved to `MockRestServiceServer` (deterministic, offline). ADR-010, ADR-011, ADR-012. |
+| **v0.2.0** | 2026-06-25 | JWT **refresh tokens** with rotation and reuse detection; access tokens shortened to 15 min; `refresh_tokens` table (Flyway `V4`/`V5`); `/api/auth/refresh` and `/logout`. ADR-009. |
+| **v0.1.0** | 2026-06-03 | Initial release: Hexagonal architecture, four-level alert engine, NASA NeoWs integration, `Result<T>` error handling, stateless JWT auth, Virtual Threads toggle, JPA + PostgreSQL with N+1 resolution, Bucket4j rate limiting, security headers. ADR-001 → ADR-008. |
+
+> Versions map to commits on the `ft-pubsub` / `main` history. The build version in
+---
+
 ## 📐 Architecture Decision Records
 
-See [`docs/adr/`](docs/adr/) for full decision records.
+See [`docs/`](docs/) for full decision records.
 
-| ADR | Decision |
-|-----|---------|
-| [ADR-001](docs/adr/ADR-001-hexagonal-architecture.md) | Hexagonal Architecture |
-| [ADR-002](docs/adr/ADR-002-result-pattern.md) | Result\<T\> at gateway boundary |
-| [ADR-003](docs/adr/ADR-003-domain-services-without-spring.md) | Domain services without @Service |
-| [ADR-004](docs/adr/ADR-004-virtual-threads-toggle.md) | Virtual Threads toggle endpoint |
-| [ADR-005](docs/adr/ADR-005-alert-level-sealed-interface.md) | AlertLevel as sealed interface |
-| [ADR-006](docs/adr/ADR-006-jpa-entity-separation.md) | JPA entity separation from domain |
-| [ADR-007](docs/adr/ADR-007-transactional-application-layer.md) | @Transactional in application layer |
-| [ADR-008](docs/adr/ADR-008-rate-limiting-security-headers.md) | Rate limiting and security headers |
-| [ADR-009](docs/ADR-009-jwt-refresh-tokens.md) | JWT refresh tokens with rotation |
+| ADR                                                        | Decision |
+|------------------------------------------------------------|---------|
+| [ADR-001](docs/ADR-001-hexagonal-architecture.md)          | Hexagonal Architecture |
+| [ADR-002](docs/ADR-002-result-pattern.md)                  | Result\<T\> at gateway boundary |
+| [ADR-003](docs/ADR-003-domain-services-without-spring.md)  | Domain services without @Service |
+| [ADR-004](docs/ADR-004-virtual-threads-toggle.md)          | Virtual Threads toggle endpoint |
+| [ADR-005](docs/ADR-005-alert-level-sealed-interface.md)    | AlertLevel as sealed interface |
+| [ADR-006](docs/ADR-006-jpa-entity-separation.md)           | JPA entity separation from domain |
+| [ADR-007](docs/ADR-007-transactional-application-layer.md) | @Transactional in application layer |
+| [ADR-008](docs/ADR-008-rate-limiting-security-headers.md)  | Rate limiting and security headers |
+| [ADR-009](docs/ADR-009-jwt-refresh-tokens.md)              | JWT refresh tokens with rotation |
+| [ADR-010](docs/ADR-010-event-driven-asteroid-history.md)   | Event-driven asteroid history via pub/sub |
+| [ADR-011](docs/ADR-011-deterministic-gateway-tests.md)     | Deterministic NASA gateway tests |
 
 ---
 
 ## 🔮 Planned Improvements
 
-- [ ] Redis cache — avoid redundant NASA API calls
 - [x] JWT refresh tokens — short-lived access tokens with rotation
+- [x] Event-driven asteroid history — pub/sub persistence on lookup by id
+- [ ] External-service publisher — second subscriber on `AsteroidFoundEvent` (Kafka/SQS)
+- [ ] Scheduled cleanup job for expired refresh tokens
