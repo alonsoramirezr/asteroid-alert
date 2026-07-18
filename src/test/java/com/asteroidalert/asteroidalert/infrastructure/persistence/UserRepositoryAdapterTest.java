@@ -20,12 +20,17 @@ public class UserRepositoryAdapterTest {
     @Autowired
     private SearchHistoryJpaRepository searchHistoryJpaRepository;
 
+    @Autowired
+    private RefreshTokenJpaRepository refreshTokenJpaRepository;
+
     private UserRepositoryAdapter adapter;
 
     @BeforeEach
     void setUp() {
         adapter = new UserRepositoryAdapter(jpaRepository);
 
+        // delete children before users to respect FK constraints
+        refreshTokenJpaRepository.deleteAll();
         searchHistoryJpaRepository.deleteAll();
         jpaRepository.deleteAll();
     }
