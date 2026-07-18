@@ -33,7 +33,9 @@ class AsteroidControllerTest {
         DiameterRange diameter = new DiameterRange(0.1, 0.2);
         CloseApproach approach = new CloseApproach(
                 LocalDate.now(), 50000, 1000000, 150.0);
-        return new Asteroid(id, "Asteroid " + id, 22.0, false, diameter, approach);
+        OrbitalData orbitalData = new OrbitalData(
+                "1.0", "1.0", "1.0", "1.0", "1.0", "1.0", "1.0", "1.0");
+        return new Asteroid(id, "Asteroid " + id, 22.0, false, diameter, approach, orbitalData);
     }
 
     @Test

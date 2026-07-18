@@ -1,10 +1,8 @@
 package com.asteroidalert.asteroidalert.domain.service;
 
-import com.asteroidalert.asteroidalert.domain.model.AlertLevel;
-import com.asteroidalert.asteroidalert.domain.model.Asteroid;
-import com.asteroidalert.asteroidalert.domain.model.Result;
-import com.asteroidalert.asteroidalert.domain.model.SearchHistory;
+import com.asteroidalert.asteroidalert.domain.model.*;
 import com.asteroidalert.asteroidalert.domain.ports.in.AsteroidUseCase;
+import com.asteroidalert.asteroidalert.domain.ports.out.EventPublisherPort;
 import com.asteroidalert.asteroidalert.domain.ports.out.NasaGatewayPort;
 import com.asteroidalert.asteroidalert.domain.ports.out.SearchHistoryRepositoryPort;
 import com.asteroidalert.asteroidalert.domain.shared.ContextHelper;
@@ -23,10 +21,12 @@ public class AsteroidServiceImpl implements AsteroidUseCase {
 
     private final NasaGatewayPort nasaGatewayPort;
     private final SearchHistoryRepositoryPort searchHistoryRepositoryPort;
+    private final EventPublisherPort eventPublisherPort;
 
-    public AsteroidServiceImpl(NasaGatewayPort nasaGatewayPort, SearchHistoryRepositoryPort searchHistoryRepositoryPort) {
+    public AsteroidServiceImpl(NasaGatewayPort nasaGatewayPort, SearchHistoryRepositoryPort searchHistoryRepositoryPort,  EventPublisherPort eventPublisherPort) {
         this.nasaGatewayPort = nasaGatewayPort;
         this.searchHistoryRepositoryPort = searchHistoryRepositoryPort;
+        this.eventPublisherPort = eventPublisherPort;
     }
 
     @Override
@@ -57,10 +57,19 @@ public class AsteroidServiceImpl implements AsteroidUseCase {
 
     @Override
     public Result<Asteroid> findById(String id) {
-        if(id == null || id.isEmpty()) {
+        if (id == null || id.isEmpty()) {
             return Result.fail("Id must have a value", "INVALID_ID");
         }
-        return nasaGatewayPort.fetchById(id);
+
+        Result<Asteroid> result = nasaGatewayPort.fetchById(id);
+
+        return switch (result) {
+            case Result.Success<Asteroid> s -> {
+                eventPublisherPort.publish(new AsteroidFoundEvent(s.value()));
+                yield result;
+            }
+            case Result.Failure<Asteroid> f -> f;
+        };
     }
 
     @Override
