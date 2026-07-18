@@ -1,14 +1,8 @@
 package com.asteroidalert.asteroidalert.infrastructure.nasa;
 
-import com.asteroidalert.asteroidalert.domain.model.Asteroid;
-import com.asteroidalert.asteroidalert.domain.model.CloseApproach;
-import com.asteroidalert.asteroidalert.domain.model.DiameterRange;
-import com.asteroidalert.asteroidalert.domain.model.Result;
+import com.asteroidalert.asteroidalert.domain.model.*;
 import com.asteroidalert.asteroidalert.domain.ports.out.NasaGatewayPort;
-import com.asteroidalert.asteroidalert.infrastructure.nasa.dto.NasaAsteroidDto;
-import com.asteroidalert.asteroidalert.infrastructure.nasa.dto.NasaCloseApproachDto;
-import com.asteroidalert.asteroidalert.infrastructure.nasa.dto.NasaDiameterRangeDto;
-import com.asteroidalert.asteroidalert.infrastructure.nasa.dto.NasaFeedResponse;
+import com.asteroidalert.asteroidalert.infrastructure.nasa.dto.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
@@ -88,17 +82,37 @@ public class NasaGatewayAdapter implements NasaGatewayPort {
 
         CloseApproach closeApproach = toDomain(dto.closeApproachData().getFirst());
         DiameterRange diameterRange = toDomain(dto.estimatedDiameter().kilometers());
+        OrbitalData orbitalData = toDomain(dto.orbitalDataAsteroidDto());
 
         return new Asteroid(dto.id(),
                 dto.name(),
                 dto.absoluteMagnitudeH(),
                 dto.isPotentiallyHazardousAsteroid(),
                 diameterRange,
-                closeApproach);
+                closeApproach,
+                orbitalData
+                );
     }
 
     private DiameterRange toDomain(NasaDiameterRangeDto dto) {
         return new DiameterRange(dto.estimatedDiameterMin(), dto.estimatedDiameterMax());
+    }
+
+    private OrbitalData toDomain(OrbitalDataAsteroidDto dto) {
+        // The /feed endpoint does not include orbital_data per NEO (only /neo/{id} does),
+        // so this is null for date-range results. Map to an empty OrbitalData instead of NPE.
+        if (dto == null) {
+            return new OrbitalData(null, null, null, null, null, null, null, null);
+        }
+        return new OrbitalData(
+                dto.meanAnomaly(),
+                dto.meanMotion(),
+                dto.epochOsculation(),
+                dto.semiMajorAxis(),
+                dto.eccentricity(),
+                dto.inclination(),
+                dto.ascendingNodeLongitud(),
+                dto.perihelionArgument());
     }
 
     private CloseApproach toDomain(NasaCloseApproachDto dto) {

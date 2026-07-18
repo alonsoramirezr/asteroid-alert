@@ -3,10 +3,7 @@ package com.asteroidalert.asteroidalert.infrastructure.config;
 import com.asteroidalert.asteroidalert.domain.ports.in.AsteroidUseCase;
 import com.asteroidalert.asteroidalert.domain.ports.in.RefreshTokenUseCase;
 import com.asteroidalert.asteroidalert.domain.ports.in.UserUseCase;
-import com.asteroidalert.asteroidalert.domain.ports.out.NasaGatewayPort;
-import com.asteroidalert.asteroidalert.domain.ports.out.RefreshTokenRepositoryPort;
-import com.asteroidalert.asteroidalert.domain.ports.out.SearchHistoryRepositoryPort;
-import com.asteroidalert.asteroidalert.domain.ports.out.UserRepositoryPort;
+import com.asteroidalert.asteroidalert.domain.ports.out.*;
 import com.asteroidalert.asteroidalert.domain.service.AsteroidServiceImpl;
 import com.asteroidalert.asteroidalert.domain.service.RefreshTokenServiceImpl;
 import com.asteroidalert.asteroidalert.domain.service.UserServiceImpl;
@@ -30,8 +27,8 @@ public class BeanConfig {
     }
 
     @Bean
-    public AsteroidUseCase asteroidUseCase(NasaGatewayPort nasaGateway, SearchHistoryRepositoryPort searchHistoryRepositoryPort) {
-        return new AsteroidServiceImpl(nasaGateway, searchHistoryRepositoryPort);
+    public AsteroidUseCase asteroidUseCase(NasaGatewayPort nasaGateway, SearchHistoryRepositoryPort searchHistoryRepositoryPort, EventPublisherPort eventPublisherPort) {
+        return new AsteroidServiceImpl(nasaGateway, searchHistoryRepositoryPort, eventPublisherPort);
     }
 
     @Bean

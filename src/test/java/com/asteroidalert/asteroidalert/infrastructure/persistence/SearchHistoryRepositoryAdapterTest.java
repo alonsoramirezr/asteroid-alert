@@ -28,6 +28,9 @@ public class SearchHistoryRepositoryAdapterTest {
     @Autowired
     private UserJpaRepository userJpaRepository;
 
+    @Autowired
+    private RefreshTokenJpaRepository refreshTokenJpaRepository;
+
     private SearchHistoryRepositoryAdapter adapter;
 
     private UserEntity savedUser;
@@ -35,6 +38,8 @@ public class SearchHistoryRepositoryAdapterTest {
     @BeforeEach
     void setUp() {
         adapter = new SearchHistoryRepositoryAdapter(searchHistoryJpaRepository, userJpaRepository);
+        // delete children before users to respect FK constraints
+        refreshTokenJpaRepository.deleteAll();
         searchHistoryJpaRepository.deleteAll();
         userJpaRepository.deleteAll();
 

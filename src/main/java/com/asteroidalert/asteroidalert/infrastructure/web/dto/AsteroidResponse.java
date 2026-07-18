@@ -15,7 +15,15 @@ public record AsteroidResponse(
         double missDistanceKm,
         double missDistanceLunar,
         String alertLevel,
-        String alertReason
+        String alertReason,
+        String meanAnomaly,
+        String meanMotion,
+        String epochOsculation,
+        String semiMajorAxis,
+        String eccentricity,
+        String inclination,
+        String ascendingNodeLongitud,
+        String perihelionArgument
 ) {
     public static AsteroidResponse from(Asteroid asteroid) {
         AlertLevel alertLevel = asteroid.getAlertLevel();
@@ -32,7 +40,15 @@ public record AsteroidResponse(
                 asteroid.getCloseApproach().missDistanceKm(),
                 asteroid.getCloseApproach().missDistanceLunar(),
                 alertLevel.levelName(),
-                alertLevel.reason()
+                alertLevel.reason(),
+                asteroid.getOrbitalData().meanAnomaly(),
+                asteroid.getOrbitalData().meanMotion(),
+                asteroid.getOrbitalData().epochOsculation(),
+                asteroid.getOrbitalData().semiMajorAxis(),
+                asteroid.getOrbitalData().eccentricity(),
+                asteroid.getOrbitalData().inclination(),
+                asteroid.getOrbitalData().ascendingNodeLongitud(),
+                asteroid.getOrbitalData().perihelionArgument()
         );
     }
 }

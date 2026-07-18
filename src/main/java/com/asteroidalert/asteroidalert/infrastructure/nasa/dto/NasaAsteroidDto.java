@@ -24,5 +24,9 @@ public record NasaAsteroidDto(
         List<NasaCloseApproachDto> closeApproachData,
 
         @JsonProperty("is_sentry_object")
-        boolean isSentryObject
+        boolean isSentryObject,
+
+        @JsonProperty("orbital_data")
+        OrbitalDataAsteroidDto orbitalDataAsteroidDto
+
 ) { }

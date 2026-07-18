@@ -1,6 +1,7 @@
 package com.asteroidalert.asteroidalert.domain.service;
 
 import com.asteroidalert.asteroidalert.domain.model.*;
+import com.asteroidalert.asteroidalert.infrastructure.messaging.InMemoryEventPublisher;
 import com.asteroidalert.asteroidalert.infrastructure.nasa.InMemoryNasaGateway;
 import com.asteroidalert.asteroidalert.infrastructure.nasa.InMemorySearchHistoryGateway;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,12 +15,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class AsteroidServiceImplTest {
     private AsteroidServiceImpl service;
+    private InMemoryEventPublisher eventPublisher;
 
     private Asteroid buildAsteroid(String id, boolean hazardous,
                                    double lunar, double diameterAvg) {
         DiameterRange diameter = new DiameterRange(diameterAvg * 0.8, diameterAvg * 1.2);
         CloseApproach approach = new CloseApproach(LocalDate.now(), 50000, 1000000, lunar);
-        return new Asteroid(id, "Asteroid " + id, 22.0, hazardous, diameter, approach);
+        OrbitalData orbitalData = new OrbitalData(
+                "1.0", "1.0", "1.0", "1.0", "1.0", "1.0", "1.0", "1.0");
+        return new Asteroid(id, "Asteroid " + id, 22.0, hazardous, diameter, approach, orbitalData);
     }
 
     private SearchHistory buildSearchHistory(String id, String userId, String userName, LocalDate startDate, LocalDate endDate, int resultCount, LocalDateTime searchedAt) {
@@ -41,7 +45,8 @@ public class AsteroidServiceImplTest {
                 buildSearchHistory("3", "user2",  "Bob", LocalDate.now(), LocalDate.now().plusDays(2), 4, LocalDateTime.now()),
                 buildSearchHistory("4", "user2",  "Bob", LocalDate.now(), LocalDate.now().plusDays(2), 4, LocalDateTime.now())
         );
-        service = new AsteroidServiceImpl(new InMemoryNasaGateway(testData), new InMemorySearchHistoryGateway(testDataSearchHistory));
+        eventPublisher = new InMemoryEventPublisher();
+        service = new AsteroidServiceImpl(new InMemoryNasaGateway(testData), new InMemorySearchHistoryGateway(testDataSearchHistory), eventPublisher);
     }
 
     @Test
@@ -102,6 +107,33 @@ public class AsteroidServiceImplTest {
         Result<Asteroid> result = service.findById("1");
         assertTrue(result.isSuccess());
         assertEquals("1", ((Result.Success<Asteroid>) result).value().getId());
+    }
+
+    @Test
+    void shouldPublishAsteroidFoundEventWhenFindByIdSucceeds() {
+        service.findById("1");
+
+        List<Object> publishedEvents = eventPublisher.getPublishedEvents();
+        assertEquals(1, publishedEvents.size());
+        assertInstanceOf(AsteroidFoundEvent.class, publishedEvents.get(0));
+
+        AsteroidFoundEvent event = (AsteroidFoundEvent) publishedEvents.get(0);
+        assertEquals("1", event.asteroid().getId());
+        assertNotNull(event.eventId());
+    }
+
+    @Test
+    void shouldNotPublishEventWhenFindByIdFails() {
+        service.findById("does-not-exist");
+
+        assertTrue(eventPublisher.getPublishedEvents().isEmpty());
+    }
+
+    @Test
+    void shouldNotPublishEventWhenIdIsBlank() {
+        service.findById("");
+
+        assertTrue(eventPublisher.getPublishedEvents().isEmpty());
     }
 
     @Test
