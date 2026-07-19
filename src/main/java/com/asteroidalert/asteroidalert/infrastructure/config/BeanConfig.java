@@ -10,8 +10,11 @@ import com.asteroidalert.asteroidalert.domain.service.UserServiceImpl;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.client.RestClient;
+
+import java.time.Duration;
 
 @Configuration
 public class BeanConfig {
@@ -19,10 +22,22 @@ public class BeanConfig {
     @Value("${nasa.api.base-url}")
     private String baseUrl;
 
+    @Value("${timeout-config.connection-timeout}")
+    private int connectionTimeout;
+
+    @Value("${timeout-config.read-timeout}")
+    private int readTimeout;
+
     @Bean
     public RestClient restClient() {
+
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(connectionTimeout));
+        factory.setReadTimeout(Duration.ofSeconds(readTimeout));
+
         return RestClient.builder()
                 .baseUrl(baseUrl)
+                .requestFactory(factory)
                 .build();
     }
 

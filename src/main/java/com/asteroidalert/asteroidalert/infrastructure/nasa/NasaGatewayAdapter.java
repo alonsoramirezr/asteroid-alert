@@ -3,10 +3,14 @@ package com.asteroidalert.asteroidalert.infrastructure.nasa;
 import com.asteroidalert.asteroidalert.domain.model.*;
 import com.asteroidalert.asteroidalert.domain.ports.out.NasaGatewayPort;
 import com.asteroidalert.asteroidalert.infrastructure.nasa.dto.*;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import java.time.LocalDate;
 import java.util.List;
@@ -24,6 +28,8 @@ public class NasaGatewayAdapter implements NasaGatewayPort {
     }
 
     @Override
+    @CircuitBreaker(name = "nasaApi")
+    @Retry(name = "nasaApi", fallbackMethod = "fetchNasaApiFallback")
     public Result<List<Asteroid>> fetchByDateRange(LocalDate startDate, LocalDate endDate) {
         try {
             NasaFeedResponse response = restClient.get()
@@ -46,14 +52,12 @@ public class NasaGatewayAdapter implements NasaGatewayPort {
 
         } catch (HttpClientErrorException e) {
             return Result.fail("NASA API client error: " + e.getMessage(), "NASA_CLIENT_ERROR");
-        } catch (HttpServerErrorException e) {
-            return Result.fail("NASA API server error", "NASA_SERVER_ERROR");
-        } catch (Exception e) {
-            return Result.fail("Unexpected error: " + e.getMessage(), "NASA_UNEXPECTED_ERROR");
         }
     }
 
     @Override
+    @CircuitBreaker(name = "nasaApi")
+    @Retry(name = "nasaApi", fallbackMethod = "fetchNasaApiFallback")
     public Result<Asteroid> fetchById(String id) {
 
         try {
@@ -71,11 +75,20 @@ public class NasaGatewayAdapter implements NasaGatewayPort {
 
         } catch (HttpClientErrorException e) {
             return Result.fail("NASA API client error: " + e.getMessage(), "NASA_CLIENT_ERROR");
-        } catch (HttpServerErrorException e) {
-            return Result.fail("NASA API server error", "NASA_SERVER_ERROR");
-        } catch (Exception e) {
-            return Result.fail("Unexpected error: " + e.getMessage(), "NASA_UNEXPECTED_ERROR");
         }
+    }
+
+    private <T> Result<T> fetchNasaApiFallback(Throwable t) {
+        return mapFailure(t);
+    }
+
+    private <T> Result<T> mapFailure(Throwable t) {
+        return switch (t) {
+            case CallNotPermittedException f -> Result.fail("NASA endpoint temporarily unavailable (circuit open)", "NASA_CIRCUIT_OPEN");
+            case HttpServerErrorException f -> Result.fail("NASA API server error", "NASA_SERVER_ERROR");
+            case ResourceAccessException f -> Result.fail("NASA API timeout or connection error", "NASA_TIMEOUT");
+            default         -> Result.fail("Unexpected error: " + t.getMessage(), "NASA_UNEXPECTED_ERROR");
+        };
     }
 
     private Asteroid toDomain(NasaAsteroidDto dto) {
