@@ -28,6 +28,7 @@ JPA with N+1 resolution, transactional boundaries, rate limiting, and security h
 | Architecture | Hexagonal (Ports & Adapters) |
 | Concurrency | Virtual Threads (Project Loom) |
 | Messaging | Spring `ApplicationEvents` (in-process pub/sub) |
+| Resilience | Resilience4j (retry + circuit breaker) + `RestClient` timeouts |
 | Persistence | Spring Data JPA + PostgreSQL 16 |
 | Migrations | Flyway |
 | Rate Limiting | Bucket4j |
@@ -263,6 +264,43 @@ Design decisions (see [ADR-010](docs/ADR-010-event-driven-asteroid-history.md)):
 
 ---
 
+## 🛡️ Resilience (Timeout, Retry, Circuit Breaker)
+
+Every read path depends on an outbound call to NASA's NeoWs API — the least reliable part of
+the system. `NasaGatewayAdapter` is wrapped with three protections, tuned entirely in
+`application.yaml` under the `nasaApi` instance:
+
+```
+        ┌─ @Retry (outer) ──────────────────────────────────────────┐
+        │   ┌─ @CircuitBreaker (inner) ──────────────────────────┐   │
+call ──►│   │   RestClient  ──(connect/read timeout)──► NASA API │   │
+        │   └────────────────────────────────────────────────────┘   │
+        └── exhausted / circuit open ──► fallback ──► Result.fail ────┘
+```
+
+| Concern | Config | Behaviour |
+|---------|--------|-----------|
+| **Timeout** | `timeout-config.{connection,read}-timeout` | `SimpleClientHttpRequestFactory` on the `RestClient`; a hung call aborts with `ResourceAccessException` instead of blocking the thread |
+| **Retry** | `max-attempts: 3`, `wait-duration: 500ms`, `multiplier: 2`, `enable-randomized-wait: true` | Exponential backoff **with jitter** (500ms → 1s → 2s, ±50%), only on `5xx` / timeouts |
+| **Circuit breaker** | window `10`, `minimum-number-of-calls: 5`, `failure-rate-threshold: 50` | Opens on sustained failures → fails fast (`NASA_CIRCUIT_OPEN`) for 30s without calling NASA |
+
+Design decisions (see [ADR-012](docs/ADR-012-resilience-nasa-gateway.md)):
+
+- **Transient exceptions must propagate.** Resilience4j only reacts to thrown exceptions, so
+  `5xx` / timeouts are left to bubble up; only permanent `4xx` is caught in-method
+  (`NASA_CLIENT_ERROR`). Swallowing them (as the original adapter did) makes retry and the
+  breaker silently no-op.
+- **Jitter is a separate flag.** `enable-exponential-backoff` alone is deterministic;
+  `enable-randomized-wait` adds the randomization that avoids a *thundering herd* on recovery.
+- **`minimum-number-of-calls` is set explicitly.** Its default is `100`, which with a 10-slot
+  window would never let the breaker evaluate — it is pinned to `5`.
+- **Fallback on `@Retry` (the outer aspect)**, taking only a `Throwable` — Resilience4j
+  special-cases a throwable-only fallback to serve both `fetchById` and `fetchByDateRange`.
+- **Requires `spring-boot-starter-aspectj`** (Spring Boot 4 renamed the old `-aop` starter);
+  without it the aspects are never proxied and the annotations do nothing.
+
+---
+
 ## 🗃️ Persistence
 
 ### JPA with Hexagonal Architecture
@@ -343,7 +381,10 @@ test/
 │   │   ├── SpringEventPublisherAdapterTest.java    # Adapter → ApplicationEventPublisher
 │   │   └── InMemoryEventPublisher.java             # Test double for EventPublisherPort
 │   ├── nasa/
-│   │   └── NasaGatewayAdapterTest.java      # MockRestServiceServer — no live API
+│   │   ├── NasaGatewayAdapterTest.java      # MockRestServiceServer — no live API
+│   │   ├── NasaGatewayResilienceIntegrationTest.java  # retry + circuit breaker via the proxy
+│   │   ├── NasaGatewayTimeoutTest.java      # read-timeout fires on a slow endpoint
+│   │   └── FakeNasaServer.java              # JDK HttpServer stub — real socket, counts hits
 │   ├── persistence/
 │   │   ├── UserRepositoryAdapterTest.java   # @DataJpaTest — real PostgreSQL
 │   │   ├── SearchHistoryRepositoryAdapterTest.java
@@ -359,7 +400,10 @@ test/
 
 Domain tests run in milliseconds — no Spring context needed. The NASA gateway test
 stubs HTTP with `MockRestServiceServer`, so the suite is deterministic and offline
-(no `DEMO_KEY` rate limit) — see [ADR-012](docs/ADR-011-deterministic-gateway-tests.md).
+(no `DEMO_KEY` rate limit) — see [ADR-011](docs/ADR-011-deterministic-gateway-tests.md).
+The resilience behaviour (retry, circuit breaker, timeout) is verified against a real-socket
+`FakeNasaServer` through a minimal Spring/Resilience4j proxy — see
+[ADR-012](docs/ADR-012-resilience-nasa-gateway.md).
 
 ---
 
@@ -433,7 +477,8 @@ curl "http://localhost:8080/api/asteroids/asteroids-list?asteroidsId=3152318,333
 
 | Version | Date | Highlights |
 |---------|------|-----------|
-| **v0.3.0** | 2026-07-18 | Event-driven asteroid history via pub/sub (`AsteroidFoundEvent`, `EventPublisherPort`, async virtual-thread listener, `eventId` idempotency). NASA **orbital data** added to the model, response, and `asteroid_history` (Flyway `V6`). NASA gateway tests moved to `MockRestServiceServer` (deterministic, offline). ADR-010, ADR-011, ADR-012. |
+| **v0.4.0** | 2026-07-18 | **Resilience** for the NASA gateway: `RestClient` connect/read **timeouts**, Resilience4j **retry** with jittered exponential backoff, and a **circuit breaker** — all tuned in `application.yaml`. Real-socket `FakeNasaServer` + minimal-proxy integration tests. ADR-012. |
+| **v0.3.0** | 2026-07-18 | Event-driven asteroid history via pub/sub (`AsteroidFoundEvent`, `EventPublisherPort`, async virtual-thread listener, `eventId` idempotency). NASA **orbital data** added to the model, response, and `asteroid_history` (Flyway `V6`). NASA gateway tests moved to `MockRestServiceServer` (deterministic, offline). ADR-010, ADR-011. |
 | **v0.2.0** | 2026-06-25 | JWT **refresh tokens** with rotation and reuse detection; access tokens shortened to 15 min; `refresh_tokens` table (Flyway `V4`/`V5`); `/api/auth/refresh` and `/logout`. ADR-009. |
 | **v0.1.0** | 2026-06-03 | Initial release: Hexagonal architecture, four-level alert engine, NASA NeoWs integration, `Result<T>` error handling, stateless JWT auth, Virtual Threads toggle, JPA + PostgreSQL with N+1 resolution, Bucket4j rate limiting, security headers. ADR-001 → ADR-008. |
 
@@ -457,6 +502,7 @@ See [`docs/`](docs/) for full decision records.
 | [ADR-009](docs/ADR-009-jwt-refresh-tokens.md)              | JWT refresh tokens with rotation |
 | [ADR-010](docs/ADR-010-event-driven-asteroid-history.md)   | Event-driven asteroid history via pub/sub |
 | [ADR-011](docs/ADR-011-deterministic-gateway-tests.md)     | Deterministic NASA gateway tests |
+| [ADR-012](docs/ADR-012-resilience-nasa-gateway.md)         | Resilience for the NASA gateway (timeout, retry, circuit breaker) |
 
 ---
 
@@ -464,5 +510,6 @@ See [`docs/`](docs/) for full decision records.
 
 - [x] JWT refresh tokens — short-lived access tokens with rotation
 - [x] Event-driven asteroid history — pub/sub persistence on lookup by id
+- [x] Resilience for the NASA gateway — timeout, retry with backoff, circuit breaker
 - [ ] External-service publisher — second subscriber on `AsteroidFoundEvent` (Kafka/SQS)
 - [ ] Scheduled cleanup job for expired refresh tokens

@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 
 import java.time.LocalDate;
@@ -111,16 +112,17 @@ class NasaGatewayAdapterTest {
         assertEquals("NASA_EMPTY_RESPONSE", ((Result.Failure<List<Asteroid>>) result).errorCode());
     }
 
+    // 5xx behaviour is no longer handled here: the adapter now lets HttpServerErrorException
+    // propagate so Resilience4j can retry/trip the breaker. That path is covered end-to-end
+    // (through the Spring proxy) in NasaGatewayResilienceIntegrationTest.
     @Test
-    void fetchByDateRange_shouldReturnServerErrorWhenNasaReturns5xx() {
+    void fetchByDateRange_shouldPropagateServerErrorSoResilience4jCanHandleIt() {
         mockServer.expect(requestTo(containsString("/neo/rest/v1/feed")))
                 .andRespond(withServerError());
 
-        Result<List<Asteroid>> result = adapter.fetchByDateRange(
-                LocalDate.of(2026, 7, 17), LocalDate.of(2026, 7, 18));
-
-        assertFalse(result.isSuccess());
-        assertEquals("NASA_SERVER_ERROR", ((Result.Failure<List<Asteroid>>) result).errorCode());
+        // Without the Spring proxy there is no retry/fallback, so the raw exception surfaces.
+        assertThrows(HttpServerErrorException.class, () -> adapter.fetchByDateRange(
+                LocalDate.of(2026, 7, 17), LocalDate.of(2026, 7, 18)));
     }
 
     @Test
