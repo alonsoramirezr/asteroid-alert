@@ -40,7 +40,6 @@ public class UserEntity {
     @OneToMany(mappedBy = "user", fetch = FetchType.LAZY)
     private List<SearchHistoryEntity> searches = new ArrayList<>();
 
-    // Constructor vacío requerido por JPA
     protected UserEntity() {}
 
     public UserEntity(String id, String name, String email,
