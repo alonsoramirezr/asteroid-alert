@@ -12,12 +12,15 @@ import com.asteroidalert.asteroidalert.infrastructure.application.AsteroidApplic
 import com.asteroidalert.asteroidalert.infrastructure.web.dto.AsteroidResponse;
 import com.asteroidalert.asteroidalert.infrastructure.web.dto.ErrorResponse;
 import com.asteroidalert.asteroidalert.infrastructure.web.dto.SearchHistoryResponse;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.bulkhead.annotation.Bulkhead;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -28,6 +31,7 @@ import java.util.List;
 @Tag(name = "Asteroids", description = "NASA Near Earth Objects monitoring")
 @RestController
 @RequestMapping("/api/asteroids")
+@Bulkhead(name = "asteroidsEndpoint")
 public class AsteroidController {
 
     private final AsteroidApplicationService asteroidApplicationService;

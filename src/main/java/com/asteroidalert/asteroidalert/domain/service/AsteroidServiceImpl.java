@@ -171,6 +171,7 @@ public class AsteroidServiceImpl implements AsteroidUseCase {
         }
 
         List<Asteroid> asteroidsObtained;
+
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             asteroidsObtained = Arrays.stream(asteroidsId.split(","))
                     .map(id -> CompletableFuture

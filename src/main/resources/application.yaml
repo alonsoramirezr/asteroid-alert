@@ -71,3 +71,9 @@ resilience4j.circuitbreaker:
       record-exceptions:
         - org.springframework.web.client.HttpServerErrorException
         - org.springframework.web.client.ResourceAccessException
+
+resilience4j.bulkhead:
+  instances:
+    asteroidsEndpoint:
+      max-concurrent-calls: 20
+      max-wait-duration: 1000ms
