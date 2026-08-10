@@ -41,10 +41,6 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         String token = authHeader.substring(7);
-
-        // Un token expirado/malformado/con firma inválida no debe romper el filtro:
-        // se ignora y la petición continúa como NO autenticada. Spring devolverá 401
-        // en endpoints protegidos; los públicos (como /api/auth/**) pasan sin problema.
         try {
             String username = jwtService.extractUsername(token);
 
@@ -63,7 +59,6 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 }
             }
         } catch (JwtException | IllegalArgumentException e) {
-            // Token inválido → seguimos sin autenticación.
             SecurityContextHolder.clearContext();
         }
 
